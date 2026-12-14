@@ -22,7 +22,7 @@ To know the items within a system one must be able to detect entry into a system
 
 At first I assumed a simple Time-of-Flight sensor would suffice. However, that sensor was only able to detect objects at short distances. Furthermore, the ToF sensor was unable to detect direction, so I was unable to determine individuals that were entering or departing. Initially, with the ToF sensor, I intended on defining increasing sensor readings as approaches and decreasing readings as departures. However, with the layout of the floor and the available locations for mounting the device, I was unable to successfully implement use of the ToF sensor for this project.
 
-So I changed my sensor to a VL53L5CX ToF ranging sensor, which recorded a matrix of the optical data and provided me with directional data of objects going either right to left or left to right. The device was battery powered with a LiPo battery, making it rechargeable and lightweight for continuous streaming.
+So I changed my sensor to a VL53L5CX ToF ranging sensor, which recorded a matrix of the optical data and provided me with directional data of objects going either right to left or left to right. The device was plugged in, powered over USB and a barrel jack, for continuous streaming. *(Corrected 14 Dec 2026: the handwritten notes said LiPo battery; the final build was not battery powered.)*
 
 ## Mastery of skills
 

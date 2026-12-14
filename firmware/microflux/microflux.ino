@@ -1,37 +1,10 @@
-/*
-  TOF MQTT Client sender/receiver
-
-  This sketch demonstrates an MQTT client that connects to a broker, subscribes to a topic,
-  and both listens for messages on that topic and sends messages to it, a random number between 0 and 255.
-  When the client receives a message, it parses it, and PWMs the built-in LED.
-
-  This sketch uses https://public.cloud.shiftr.io as the MQTT broker, but others will work as well.
-  See https://tigoe.github.io/mqtt-examples/#broker-client-settings for connection details. 
-
-Libraries used:
-  * http://librarymanager/All#WiFiNINA or
-  * http://librarymanager/All#WiFi101 
-  * http://librarymanager/All#WiFiS3 
-  * http://librarymanager/All#ArduinoMqttClient
-
-  the arduino_secrets.h file:
-  #define SECRET_SSID ""    // network name
-  #define SECRET_PASS ""    // network password
-  #define SECRET_MQTT_USER "public" // broker username
-  #define SECRET_MQTT_PASS "public" // broker password
-
-  created 11 June 2020
-  updated 25 Feb 2023
-  by Tom Igoe
-*/
-
+#include <Wire.h>
+#include <SparkFun_VL53L5CX_Library.h> //http://librarymanager/All#SparkFun_VL53L5CX
+#include <Adafruit_SSD1306.h>
+#include <Adafruit_GFX.h>
 #include <WiFiNINA.h>  // use this for Nano 33 IoT, MKR1010, Uno WiFi
-// #include <WiFi101.h>    // use this for MKR1000
-// #include <WiFiS3.h>  // use this for Uno R4 WiFi
-// #include <ESP8266WiFi.h>  // use this for ESP8266-based boards
 #include <ArduinoMqttClient.h>
 #include "arduino_secrets.h"
-#include "Adafruit_VL53L0X.h"  // this is the library for TOF sensor
 
 
 // initialize WiFi connection as SSL:
@@ -41,26 +14,36 @@ MqttClient mqttClient(wifi);
 // details for MQTT client:
 char broker[] = "tigoe.net";
 int port = 1883;
-char topic[] = "TOF";
-String clientID = "arduinoMqttClient-";   // ?????Why is the client id arduinoMqttClient-?
+char topic[] = "microFlux-sensor"; //_VL53L0X";
+String clientID = "arduinoMqttClient-";  // ?????Why is the client id arduinoMqttClient-?
+String itpflux_Sensor_Reading = "\n";
+
 
 // last time the client sent a message, in ms:
 long lastTimeSent = 0;
 // message sending interval:
-int interval = 2 * 1000;
+int interval = .5 * 1000;
 
-// make an instance of the library:
-Adafruit_VL53L0X sensor = Adafruit_VL53L0X();
 
-const int maxDistance = 1000;
-int sleeping = 0;
+
+SparkFun_VL53L5CX myImager;
+VL53L5CX_ResultsData measurementData; // Result data class structure, 1356 byes of RAM
+ 
+const int SCREEN_WIDTH = 128; // OLED display width, in pixels
+const int SCREEN_HEIGHT = 64; // OLED display height, in pixels
+ 
+// initialize the display:
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT);
+
+int imageResolution = 0; //Used to pretty print output
+int imageWidth = 0; //Used to pretty print output
 
 void setup() {
-  // initialize serial:
-  Serial.begin(9600);
-  // wait for serial monitor to open:
-  if (!Serial) delay(3000);
-  pinMode(LED_BUILTIN, OUTPUT);  
+  pinMode(3,OUTPUT);
+
+  Serial.begin(115200);
+  delay(1000);
+
   // connect to WiFi:
   connectToNetwork();
   Serial.println("Loading...");
@@ -75,22 +58,48 @@ void setup() {
   // if needed, login to the broker with a username and password:
   mqttClient.setUsernamePassword(SECRET_MQTT_USER, SECRET_MQTT_PASS);
 
-  Serial.println("Starting TOF!");
+  Serial.println("SparkFun VL53L5CX Imager");
 
-  // initialize sensor, stop if it fails:
-  if (!sensor.begin()) {
-    Serial.println("Sensor not responding. Check wiring.");
-    while (true)
-      ;
+  Wire.begin(); //This resets to 100kHz I2C
+  Wire.setClock(400000); //Sensor has max I2C freq of 400kHz 
+  
+  Serial.println("Initializing sensor board. This can take up to 10s. Please wait.");
+  if (myImager.begin() == false)
+  {
+    Serial.println(F("Sensor not found - check your wiring. Freezing"));
+    while (1) ;
   }
+  
+  myImager.setResolution(8*8); //Enable all 64 pads
+  myImager.setIntegrationTime(100);     // Longer integration = better range (max 1000)
+  myImager.setSharpenerPercent(10);     // Lower = smoother data, better for dark/distant
+  myImager.setRangingFrequency(10);     // Lower frequency gives more time per frame
+  
+  imageResolution = myImager.getResolution(); //Query sensor for current resolution - either 4x4 or 8x8
+  imageWidth = sqrt(imageResolution); //Calculate printing width
 
-  sensor.configSensor(Adafruit_VL53L0X::VL53L0X_SENSE_LONG_RANGE);
-  // set sensor to range continuously:
-  sensor.startRangeContinuous();
-   Serial.println("Setup Complete!");
+  myImager.startRanging();
+
+
+  // initialize serial and wait for serial monitor to open:
+  if (!Serial) delay(3000);
+  // first parameter of begin() sets voltage source.
+  // SSD1306_SWITCHCAPVCC is for 3.3V
+  // second parameter is I2C address, which is
+  // 0x3C, or 3D for some 128x64 modules:
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("Display setup failed");
+    while (true);
+  }
+  Serial.println("Display is good to go");
+
+  digitalWrite(3,HIGH);
+  
 }
 
+
 void loop() {
+
   // if you disconnected from the network, reconnect:
   if (WiFi.status() != WL_CONNECTED) {
     connectToNetwork();
@@ -103,63 +112,137 @@ void loop() {
     connectToBroker();
   }
   // poll for new messages from the broker:
-  mqttClient.poll();  
-  
-  
-  // if the reading is done:
-  if (sensor.isRangeComplete()) {
-    // read the result:
-    int sensorReading = sensor.readRangeResult();
+  mqttClient.poll();
 
-    // format the message as JSON string:
-    String message = "{\"device\": \"DEVICE\", \"sensor\": READING}";
-    // and DEVICE with your device's name:
-    message.replace("DEVICE", topic);
 
-    // if it's with the max distance:
-    if (sensorReading < (maxDistance - 300)) {
-      // print the result (distance in mm):
-      Serial.println("Detecting");
-      Serial.println(sensorReading);
-      sleeping = 0;
-      message.replace("READING", String(sensorReading));
-      if (mqttClient.connected()) {
-      // start a new message on the topic:
-      mqttClient.beginMessage(topic);
-      // print the body of the message:
-      mqttClient.print(message);
-      // send the message:
-      mqttClient.endMessage();
-      // send a serial notification:
-      Serial.print("published a message: ");
-      Serial.println(sensorReading);
-      // timestamp this message:
-      lastTimeSent = millis();
-    }
-    } else {
-      Serial.println("Sleeping");
-      if (!sleeping) {
-        // When there are no passerbys, sensor reading should be 0.
-        message.replace("READING", String(0));
-        // send the message:
-        if (mqttClient.connected()) {
-        // start a new message on the topic:
-        mqttClient.beginMessage(topic);
-        // print the body of the message:
-        mqttClient.print(sensorReading);
-        // send the message:
-        mqttClient.endMessage();
-        // send a serial notification:
-        Serial.print("published a message: ");
-        Serial.println(sensorReading);
-        // timestamp this message:
-        lastTimeSent = millis();
+
+
+  // int sensorReading = analogRead(A0);
+  // clear the display:
+  int cursory = 0;
+  display.clearDisplay();
+  int cursorX = 0;
+  int cursorY = 0;
+  // set the text size to 2:
+  display.setTextSize(1);
+  // set the text color to white:
+  display.setTextColor(SSD1306_INVERSE);
+  // display.setCursor(0, 0); 
+  
+  // format the message as JSON string:
+  String message = "{\"device\": \"DEVICE\", \"sensor\": READING}";
+
+  // and DEVICE with your device's name:
+  message.replace("DEVICE", topic);
+
+
+  //Poll sensor for new data
+  if (myImager.isDataReady() == true)
+  {
+    if (myImager.getRangingData(&measurementData)) //Read distance data into array
+    
+    {
+      // display.setCursor(0, 0); 
+      // display.print(measurementData.distance_mm[5]);
+      // display.print("-");
+      // display.print(measurementData.distance_mm[4]);
+      // display.setCursor(0, 20); 
+      // display.print(measurementData.distance_mm[21]);
+      // display.print("-");
+      // display.print(measurementData.distance_mm[20]);
+      // display.setCursor(0, 40); 
+      // display.print(measurementData.distance_mm[37]);
+      // display.print("-");
+      // display.print(measurementData.distance_mm[36]);
+      
+      // display.print(sensorReading);
+      // push everything out to the screen:
+      // display.display();
+
+
+      itpflux_Sensor_Reading += "\n";
+
+      //The ST library returns the data transposed from zone mapping shown in datasheet
+      //Pretty-print data with increasing y, decreasing x to reflect reality
+      for (int y = 0 ; y <= imageWidth * (imageWidth - 1) ; y += imageWidth)
+      {
+        for (int x = imageWidth - 1 ; x >= 0 ; x--)
+        {
+          int index = x + y;
+          uint8_t targets = measurementData.nb_target_detected[index];
+          uint8_t status = measurementData.target_status[index];
+          uint16_t distance = measurementData.distance_mm[index];
+
+          
+          // 🚫 Treat low-confidence readings as "Inf"
+          if (targets == 0 || status > 5) {
+            itpflux_Sensor_Reading += "____";
+          } else {
+            if (distance<400){
+              itpflux_Sensor_Reading += "____";
+            } else{
+              itpflux_Sensor_Reading += String("1111");
+            } 
+          }
+          // itpflux_Sensor_Reading += String("\t");
+        }
+        // Serial.println();
+        itpflux_Sensor_Reading += "\n";
       }
-        sleeping = 1;
+      // Serial.println();
+
+    
+      for (int i = 0; i < itpflux_Sensor_Reading.length(); i++) {
+      char c = itpflux_Sensor_Reading[i];
+
+      // Only print printable characters (skip newline if needed)
+      if (c != '\n') {
+        display.setCursor(cursorX, cursorY);
+        display.print(c);
+        cursorX += 8; // Each character is 6 wide + 2 spacing for legibility
+
+        // After every 16 characters, wrap to next line
+        if ((i + 1) % 16 == 0) {
+          cursorX = 0;
+          cursorY += 8; // Move down one row (8 pixels per line)
+        }
       }
     }
+
+    display.display();
+    }
+
+
+    itpflux_Sensor_Reading += "\n";
+    // Serial.println("READING--------------");
+    // Serial.println(itpflux_Sensor_Reading);
+    message.replace("READING", itpflux_Sensor_Reading);
+    Serial.println(message);
+
+    // // send the message:
+    // if (mqttClient.connected()) {
+    //   // start a new message on the topic:
+    //   mqttClient.beginMessage(topic);
+    //   // print the body of the message:
+    //   mqttClient.print(message);
+    //   // send the message:
+    //   mqttClient.endMessage();
+    //   // send a serial notification:
+    //   Serial.print("published a message: ");
+    //   Serial.println();
+    //   // // timestamp this message:
+    //   lastTimeSent = millis();
+    //   }
+      
+    itpflux_Sensor_Reading = "";
   }
+
+  
+  delay(10); //Small delay between polling
 }
+
+
+
 
 boolean connectToBroker() {
   // if the MQTT client is not connected:
@@ -186,11 +269,11 @@ boolean connectToBroker() {
 // When does this code get executed?
 void onMqttMessage(int messageSize) {
   // we received a message, print out the topic and contents
-  Serial.println("Received a message with topic ");
-  Serial.print(mqttClient.messageTopic());
-  Serial.print(", length ");
-  Serial.print(messageSize);
-  Serial.println(" bytes:");
+  // Serial.println("Received a message with topic ");
+  // Serial.print(mqttClient.messageTopic());
+  // Serial.print(", length ");
+  // Serial.print(messageSize);
+  // Serial.println(" bytes:");
   String incoming = "";
   // use the Stream interface to print the contents
   while (mqttClient.available()) {
@@ -203,7 +286,7 @@ void onMqttMessage(int messageSize) {
     analogWrite(LED_BUILTIN, result);
   }
   // print the result:
-  Serial.println(result);
+  // Serial.println(result);
   delay(100);
 }
 
