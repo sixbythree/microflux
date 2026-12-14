@@ -10,7 +10,7 @@ Built in spring 2025 for Connected Devices at NYU ITP.
 | [firmware/vl53l5cx_oled_test](firmware/vl53l5cx_oled_test/) | Bench test for the 8×8 VL53L5CX sensor used in the final build, printing distances to the OLED. |
 | [docs](docs/) | Fabrication update (perfboard, stack-up, enclosure) and a list of the build media. |
 | hardware | Enclosure STL/SVG files and part models (coming). |
-| [original](original/) | Build photos (`photos/`) and renders (`renders/`) from spring 2025, resized to 2000 px. |
+| [original](original/) | Build photos (`photos/`), renders (`renders/`), clips (`videos/`, 720p) and the sensor-grid GIF from spring 2025. |
 
 ## Running the firmware
 
